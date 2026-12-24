@@ -49,7 +49,7 @@ stamp="$PREFIX/.built-zlib-$ZLIB_VERSION-openssl-$OPENSSL_VERSION-curl-$CURL_VER
 if [ ! -f "$stamp" ]; then
     rm -rf "$PREFIX" "$DEPS/build"
     mkdir -p "$DEPS/build"
-    fetch "https://zlib.net/fossils/zlib-$ZLIB_VERSION.tar.gz" zlib.tar.gz "$ZLIB_SHA256"
+    fetch "https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.gz" zlib.tar.gz "$ZLIB_SHA256"
     fetch "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz" \
         openssl.tar.gz "$OPENSSL_SHA256"
     fetch "https://curl.se/download/curl-$CURL_VERSION.tar.gz" curl.tar.gz "$CURL_SHA256"
