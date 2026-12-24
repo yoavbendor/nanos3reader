@@ -3,6 +3,8 @@
 
 #include "nanos3reader/s3_reader.h"
 
+#include "curl_shared.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -873,6 +875,12 @@ private:
 };
 
 }  // namespace
+
+namespace curlshared {
+void global_init() { ensure_curl_global_init(); }
+void apply_tls(CURL* h) { apply_tls_options(h); }
+std::string error_text(CURLcode rc) { return curl_error_text(rc); }
+}  // namespace curlshared
 
 namespace s3detail {
 struct Config {

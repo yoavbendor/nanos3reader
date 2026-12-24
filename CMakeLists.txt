@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(nanos3reader VERSION 0.6.0 LANGUAGES CXX)
+project(nanos3reader VERSION 0.7.0 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------------------------------
 # nanos3reader — a minimal, read-only S3 range reader (seekable std::istream over HTTP(S) range GETs +
@@ -57,7 +57,7 @@ if(NANOS3READER_CA_BUNDLE)
 else()
     set(_nanos3reader_ca_cpp "${CMAKE_CURRENT_SOURCE_DIR}/src/ca_bundle_none.cpp")
 endif()
-add_library(nanos3reader src/s3_reader.cpp src/range.cpp src/s3_range.cpp ${_nanos3reader_ca_cpp})
+add_library(nanos3reader src/s3_reader.cpp src/range.cpp src/s3_range.cpp src/http_range.cpp ${_nanos3reader_ca_cpp})
 add_library(nanos3reader::nanos3reader ALIAS nanos3reader)
 
 target_compile_features(nanos3reader PUBLIC cxx_std_17)
@@ -104,6 +104,14 @@ if(NANOS3READER_BUILD_TESTS)
     add_executable(nanos3reader_range_test tests/range_test.cpp)
     target_link_libraries(nanos3reader_range_test PRIVATE nanos3reader::nanos3reader)
     add_test(NAME range_offline COMMAND nanos3reader_range_test)
+
+    # HttpRangeSource against a server the test runs on a local port (POSIX sockets, so not on Windows).
+    if(NOT WIN32)
+        find_package(Threads REQUIRED)
+        add_executable(nanos3reader_http_range_test tests/http_range_test.cpp)
+        target_link_libraries(nanos3reader_http_range_test PRIVATE nanos3reader::nanos3reader Threads::Threads)
+        add_test(NAME http_range COMMAND nanos3reader_http_range_test)
+    endif()
 
     # MinIO integration test: a full end-to-end read against a live S3-compatible store. It exits 77 (and
     # CMake marks it skipped) unless NANOS3READER_IT_URI / NANOS3READER_IT_EXPECT are set in the environment.

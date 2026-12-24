@@ -8,7 +8,7 @@ It does one thing well: fetch byte ranges out of S3 objects, with the full AWS c
 stream, `S3Client` does `HEAD`, exact range reads, `ListObjectsV2` and a **single-request `PUT`** of a whole
 object (up to 5 GiB, optionally conditional: create-only or compare-and-swap on the ETag), and streams files
 and whole directory trees up with multipart uploads and parallel transfers (`put_file`, `put_directory`, and
-the `s3put` command).
+the `s3put` command). `HttpRangeSource` reads byte ranges from plain http:// and https:// URLs too.
 
 ```cpp
 #include "nanos3reader/s3_reader.h"
@@ -45,6 +45,8 @@ connection per object, so streaming many small ranges from a few objects is fast
   entirely (see *Disk block cache* below).
 - **`S3Client`**: `head`, `read_range`, `list` and `put` (see *Object client* below), thread-safe, with
   retries on 5xx / 429 / transient transport errors.
+- **`HttpRangeSource`**: the same range reads from plain http:// and https:// URLs, for objects outside a
+  bucket (see *http(s) range source* below).
 - **Python bindings**: read/seek API and `Client` (`put`, `head`, `read_range`) with the same credential
   chain (see *Python* below).
 
@@ -160,6 +162,37 @@ w->commit(error);
 
 The block cache (`BlockCachedSource`) is not thread-safe: use one source per reader. The writer is an
 `std::ostream` that never seeks back. `ObjectSink` lets you supply the upload for tests or other stores.
+
+### http(s) range source
+
+An object on a web server, not in a bucket, is read through `HttpRangeSource` (`http_range.h`): unsigned range
+GETs over http:// or https://, the same `RangeSource` interface.
+
+```cpp
+#include "nanos3reader/http_range.h"
+
+std::string error;
+auto src = nanos3reader::HttpRangeSource::open("https://upload.wikimedia.org/wikipedia/commons/1/13/Example.pdf", error);
+std::vector<std::uint8_t> head(5);
+src->read_at(0, head.size(), head.data(), error);  // "%PDF-"
+```
+
+What it does with what the server sends:
+
+- **The status, not Accept-Ranges, decides.** A 206 is used only when its Content-Range is the range asked for.
+  A 200 is the whole object, and the slice is cut out of it.
+- **Whole objects are cached** in one process-wide cache shared by every thread, so many reads of one page are
+  one download (`NANOS3READER_HTTP_CACHE_MB`, 64 by default; 0 turns it off). A larger object is read in
+  windows of at least 4 MiB.
+- **429 and 503 are retried** after Retry-After, or after 1, 2, 4, 8, 16 s (`NANOS3READER_HTTP_RETRIES`, 5 by
+  default). At most `NANOS3READER_HTTP_MAX_CONNECTIONS` requests (4) are in flight across threads.
+  `NANOS3READER_HTTP_USER_AGENT` replaces the User-Agent: Wikimedia, among others, throttles generic ones.
+- **An HTML page sent for a file is refused.** A `.pdf` or `.png` URL answered with `text/html` is usually a
+  login, consent or error page served with 200. `NANOS3READER_HTTP_ALLOW_HTML=1` reads it anyway.
+- **A size that changes between answers fails the read.** You never get bytes from two versions.
+- **Only http and https are followed**, redirects included, so a URL taken from a file cannot reach `file://`.
+
+One source is not thread-safe; use one per thread.
 
 ### `s3put`
 
