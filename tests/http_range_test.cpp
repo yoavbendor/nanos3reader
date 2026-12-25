@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -47,6 +48,12 @@ std::string answer(const std::string& path, const std::string& range, const std:
         return "HTTP/1.0 " + status + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n" + headers +
                "Connection: close\r\n\r\n" + body;
     };
+    if (path == "/busy-hour") {
+        return reply("429 Too Many Requests", "Retry-After: 3600\r\n", "");
+    }
+    if (path == "/busy-until-2100") {
+        return reply("503 Service Unavailable", "Retry-After: Fri, 31 Dec 2100 23:59:59 GMT\r\n", "");
+    }
     if (path == "/report.pdf") {
         return reply("200 OK", "Content-Type: text/html\r\n", "<html>Please sign in</html>");
     }
@@ -165,6 +172,24 @@ void check_reads(const Server& server, const std::string& data) {
     require(read(*whole, 1000, 16) == data.substr(1000, 16), "a 200 is cut to the slice, not taken from byte 0");
 }
 
+// A Retry-After longer than NANOS3READER_HTTP_MAX_WAIT (600 s) fails at once, naming the wait asked for, instead
+// of trying again early; an HTTP date is read as the time until it.
+void check_long_waits(const Server& server) {
+    for (const char* path : {"/busy-hour", "/busy-until-2100"}) {
+        std::string error;
+        const auto start = std::chrono::steady_clock::now();
+        require(io::HttpRangeSource::open(server.url(path), error) == nullptr &&
+                    error.find("the server asks to wait") != std::string::npos &&
+                    error.find("NANOS3READER_HTTP_MAX_WAIT (600 s)") != std::string::npos,
+                std::string("a long Retry-After is named: ") + error);
+        require(std::chrono::steady_clock::now() - start < std::chrono::seconds(5), "and fails without waiting");
+    }
+    std::string error;
+    require(io::HttpRangeSource::open(server.url("/busy-hour"), error) == nullptr &&
+                error.find("wait 3600 s") != std::string::npos,
+            "the wait in seconds: " + error);
+}
+
 void check_refusals(const Server& server) {
     std::string error;
     require(io::HttpRangeSource::open(server.url("/report.pdf"), error) == nullptr &&
@@ -189,6 +214,7 @@ int main() {
     Server server(data);
     check_reads(server, data);
     check_refusals(server);
+    check_long_waits(server);
     std::cout << "http_range: OK\n";
     return 0;
 }

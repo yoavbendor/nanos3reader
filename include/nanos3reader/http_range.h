@@ -34,8 +34,10 @@ struct HttpResponse;  // one answer (defined in http_range.cpp)
 //   cost one download. NANOS3READER_HTTP_CACHE_MB is its size, 64 by default; 0 turns it off. Two threads
 //   opening the same URL wait for one download.
 // - A read of a larger object outside the buffered window fetches one window of at least 4 MiB.
-// - 429 and 503 answers are retried after Retry-After, or with a growing backoff (1, 2, 4, 8, 16 s) when there
-//   is none. NANOS3READER_HTTP_RETRIES (5 by default) sets the number of retries.
+// - 429 and 503 answers are retried after Retry-After (seconds or an HTTP date), or with a growing backoff
+//   (1, 2, 4, 8, 16 s) when there is none. NANOS3READER_HTTP_RETRIES (5 by default) sets the number of retries.
+//   A Retry-After longer than NANOS3READER_HTTP_MAX_WAIT seconds (600 by default) is not cut short: the read
+//   fails at once, naming the wait the server asked for.
 // - NANOS3READER_HTTP_MAX_CONNECTIONS limits requests in flight across threads (4 by default).
 // - NANOS3READER_HTTP_USER_AGENT replaces the User-Agent. Some servers (Wikimedia among them) throttle clients
 //   without a descriptive one.

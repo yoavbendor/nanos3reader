@@ -184,8 +184,9 @@ What it does with what the server sends:
 - **Whole objects are cached** in one process-wide cache shared by every thread, so many reads of one page are
   one download (`NANOS3READER_HTTP_CACHE_MB`, 64 by default; 0 turns it off). A larger object is read in
   windows of at least 4 MiB.
-- **429 and 503 are retried** after Retry-After, or after 1, 2, 4, 8, 16 s (`NANOS3READER_HTTP_RETRIES`, 5 by
-  default). At most `NANOS3READER_HTTP_MAX_CONNECTIONS` requests (4) are in flight across threads.
+- **429 and 503 are retried** after Retry-After (seconds or an HTTP date), or after 1, 2, 4, 8, 16 s
+  (`NANOS3READER_HTTP_RETRIES`, 5 by default). A wait longer than `NANOS3READER_HTTP_MAX_WAIT` (600 s) is not
+  cut short: the read fails at once and says how long the server asked for. At most `NANOS3READER_HTTP_MAX_CONNECTIONS` requests (4) are in flight across threads.
   `NANOS3READER_HTTP_USER_AGENT` replaces the User-Agent: Wikimedia, among others, throttles generic ones.
 - **An HTML page sent for a file is refused.** A `.pdf` or `.png` URL answered with `text/html` is usually a
   login, consent or error page served with 200. `NANOS3READER_HTTP_ALLOW_HTML=1` reads it anyway.
