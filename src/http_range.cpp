@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <limits>
 #include <list>
@@ -50,7 +51,7 @@ constexpr std::size_t kMaxWholeBytes = 256U * 1024U * 1024U;  // a 200 larger th
 constexpr std::uint64_t kUnknownTotal = std::numeric_limits<std::uint64_t>::max();
 constexpr long kConnectTimeoutSeconds = 30;
 constexpr long kLowSpeedSeconds = 60;  // abort a transfer that stays under 1 byte/s this long
-constexpr int kMaxRetryAfterSeconds = 60;
+constexpr std::size_t kDefaultMaxWaitSeconds = 600;  // the longest Retry-After waited for (NANOS3READER_HTTP_MAX_WAIT)
 constexpr const char* kDefaultUserAgent = "nanos3reader/0.7 (libcurl)";
 
 std::size_t env_size(const char* name, std::size_t fallback) {
@@ -251,15 +252,26 @@ bool perform_once(const std::string& url, const std::string& range, HttpResponse
     return true;
 }
 
-// Retry-After in seconds when the server gave one (an HTTP date counts as 1 s); else 1, 2, 4, 8, 16 s.
-std::chrono::milliseconds retry_delay(const HttpResponse& response, int attempt) {
-    if (!response.retry_after.empty()) {
-        const bool digits = std::all_of(response.retry_after.begin(), response.retry_after.end(),
-                                        [](unsigned char c) { return std::isdigit(c) != 0; });
-        const long seconds = digits ? std::min<long>(std::atol(response.retry_after.c_str()), kMaxRetryAfterSeconds) : 1;
-        return std::chrono::seconds(seconds);
+// The wait a Retry-After asks for, in seconds: a number of seconds, or an HTTP date (the time until it, 0 when
+// it has passed). -1 when there is none or it cannot be read.
+long long retry_after_seconds(const std::string& value) {
+    if (value.empty()) {
+        return -1;
     }
-    return std::chrono::milliseconds(1000L << std::min(attempt, 4));
+    if (std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        return value.size() > 12 ? std::numeric_limits<long long>::max() : std::atoll(value.c_str());
+    }
+    const time_t when = curl_getdate(value.c_str(), nullptr);
+    if (when == -1) {
+        return -1;
+    }
+    const time_t now = std::time(nullptr);
+    return when > now ? static_cast<long long>(when - now) : 0;
+}
+
+// How long to wait before the next try: what Retry-After asks for, else 1, 2, 4, 8, 16 s.
+std::chrono::milliseconds retry_delay(long long asked, int attempt) {
+    return asked >= 0 ? std::chrono::milliseconds(asked * 1000) : std::chrono::milliseconds(1000L << std::min(attempt, 4));
 }
 
 // One GET of bytes [first, last], waiting for a request slot, and retried on 429 and 503.
@@ -277,7 +289,17 @@ bool perform(const std::string& url, std::uint64_t first, std::uint64_t last, Ht
         if ((response.status != 429 && response.status != 503) || attempt >= retries) {
             break;
         }
-        std::this_thread::sleep_for(retry_delay(response, attempt));
+        // A wait longer than the limit is not cut short (the server would refuse the early try again): the read
+        // fails now and says how long the server asked for.
+        const long long asked = retry_after_seconds(response.retry_after);
+        const auto limit = static_cast<long long>(env_size("NANOS3READER_HTTP_MAX_WAIT", kDefaultMaxWaitSeconds));
+        if (asked > limit) {
+            error = "HTTP " + std::to_string(response.status) + " for " + url + ": the server asks to wait " +
+                    std::to_string(asked) + " s (Retry-After: " + response.retry_after + "), more than " +
+                    "NANOS3READER_HTTP_MAX_WAIT (" + std::to_string(limit) + " s)";
+            return false;
+        }
+        std::this_thread::sleep_for(retry_delay(asked, attempt));
     }
     if (response.status == 429 || response.status == 503) {
         error = "HTTP " + std::to_string(response.status) + " for " + url + " after " +
